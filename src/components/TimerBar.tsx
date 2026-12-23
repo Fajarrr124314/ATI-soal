@@ -24,7 +24,7 @@ export const TimerBar: React.FC<TimerBarProps> = ({
   const minutes = Math.floor(timeLeftSeconds / 60);
   const seconds = timeLeftSeconds % 60;
   const isWarning = timeLeftSeconds <= 60 && timeLeftSeconds > 0;
-  const progressPercent = Math.round((answeredCount / totalQuestions) * 100);
+  const progressPercent = totalQuestions > 0 ? Math.round((answeredCount / totalQuestions) * 100) : 0;
 
   return (
     <div className="sticky-timer-wrapper">

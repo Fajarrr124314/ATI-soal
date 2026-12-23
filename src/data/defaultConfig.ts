@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS: FormSettings = {
       shuffleQuestions: false,
       totalQuestions: 20,
       optionsTemplate: ['A', 'B', 'C', 'D', 'E'],
+      optionLabelsTemplate: {},
     },
     2: {
       session: 2,
@@ -28,6 +29,10 @@ export const DEFAULT_SETTINGS: FormSettings = {
       shuffleQuestions: false,
       totalQuestions: 45,
       optionsTemplate: ['B', 'S'],
+      optionLabelsTemplate: {
+        B: 'Beda (B)',
+        S: 'Sama (S)',
+      },
     },
     3: {
       session: 3,
@@ -37,6 +42,13 @@ export const DEFAULT_SETTINGS: FormSettings = {
       shuffleQuestions: false, // Sudah diacak permanen dan sinkron dengan PDF Soal
       totalQuestions: 157,
       optionsTemplate: ['SS', 'S', 'TS', 'STS'],
+      optionLabelsTemplate: {
+        SS: 'Sangat Setuju',
+        S: 'Setuju',
+        TS: 'Tidak Setuju',
+        STS: 'Sangat Tidak Setuju',
+      },
+      showReferencePdf: true,
     },
   },
   supabaseUrl: 'https://hopzitvukxiajykhueqf.supabase.co',
@@ -279,20 +291,48 @@ export const DEFAULT_ANSWER_KEYS_SESI_3: Record<number, string> = {
 export function buildQuestions(
   session: 1 | 2 | 3,
   keys: Record<number, string>,
-  optionsTemplate: string[]
+  optionsTemplate: string[],
+  totalOverride?: number,
+  optionLabelsTemplate?: Record<string, string>
 ): QuestionItem[] {
-  const total = session === 1 ? 20 : session === 2 ? 45 : 157;
+  const defaultTotal = session === 1 ? 20 : session === 2 ? 45 : 157;
+  const total = typeof totalOverride === 'number' && totalOverride >= 0 ? totalOverride : defaultTotal;
+  const safeOptions = optionsTemplate && optionsTemplate.length > 0 ? [...optionsTemplate] : ['A', 'B', 'C', 'D', 'E'];
   const list: QuestionItem[] = [];
 
   for (let i = 1; i <= total; i++) {
     list.push({
       id: i,
       session,
-      prompt: `Nomor ${i}`,
-      options: optionsTemplate,
-      key: keys[i] || optionsTemplate[0],
+      prompt: '',
+      options: [...safeOptions],
+      optionLabels: optionLabelsTemplate ? { ...optionLabelsTemplate } : undefined,
+      key: keys[i] || safeOptions[0],
     });
   }
 
   return list;
+}
+
+export function extractKeysFromQuestions(questions: QuestionItem[]): Record<number, string> {
+  const keys: Record<number, string> = {};
+  for (const q of questions) {
+    keys[q.id] = (q.key || '').trim().toUpperCase();
+  }
+  return keys;
+}
+
+export function isAnswerCorrect(userAnswer?: string, key?: string): boolean {
+  if (!userAnswer || !key) return false;
+  const normAns = userAnswer.trim().toUpperCase();
+  const normKey = key.trim().toUpperCase();
+  if (!normAns || !normKey) return false;
+  if (normKey.includes('/')) {
+    return normKey
+      .split('/')
+      .map((k) => k.trim())
+      .filter(Boolean)
+      .includes(normAns);
+  }
+  return normAns === normKey;
 }

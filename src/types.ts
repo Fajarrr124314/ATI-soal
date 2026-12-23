@@ -5,8 +5,15 @@ export interface QuestionItem {
   session: SessionId;
   prompt?: string;
   options: string[];
+  optionLabels?: Record<string, string>; // Label teks custom per opsi (opsional)
   key: string; // Kunci jawaban (misal "D", "B", "SS", atau multiple seperti "A/B")
 }
+
+export type SessionQuestionsMap = {
+  1: QuestionItem[];
+  2: QuestionItem[];
+  3: QuestionItem[];
+};
 
 export interface SessionConfig {
   session: SessionId;
@@ -16,6 +23,8 @@ export interface SessionConfig {
   shuffleQuestions: boolean; // khusus sesi 3 default: true
   totalQuestions: number;
   optionsTemplate: string[];
+  optionLabelsTemplate?: Record<string, string>;
+  showReferencePdf?: boolean;
 }
 
 export interface FormSettings {

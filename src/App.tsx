@@ -4,15 +4,19 @@ import type {
   FormSettings,
   SessionId,
   QuestionItem,
+  SessionQuestionsMap,
   TestSubmission,
   SessionResult,
 } from './types';
 import {
   loadSettings,
+  saveSettings,
   loadAnswerKeys,
+  loadQuestions,
+  saveQuestions,
   addSubmission,
 } from './services/storage';
-import { buildQuestions } from './data/defaultConfig';
+import { extractKeysFromQuestions, isAnswerCorrect } from './data/defaultConfig';
 import { Header } from './components/Header';
 import { IdentityForm } from './components/IdentityForm';
 import { TimerBar } from './components/TimerBar';
@@ -23,9 +27,30 @@ import { AdminModal } from './components/AdminModal';
 import { ArrowRight, ArrowLeft, CheckCircle, FileText, Download } from 'lucide-react';
 
 export const App: React.FC = () => {
-  // Global configuration & keys
-  const [settings, setSettings] = useState<FormSettings>(loadSettings);
-  const [answerKeys, setAnswerKeys] = useState(loadAnswerKeys);
+  // Global configuration, keys & custom questions
+  const initialData = useMemo(() => {
+    const s = loadSettings();
+    const k = loadAnswerKeys();
+    const q = loadQuestions(s, k);
+    const syncedSettings: FormSettings = {
+      ...s,
+      sessions: {
+        1: { ...s.sessions[1], totalQuestions: q[1].length },
+        2: { ...s.sessions[2], totalQuestions: q[2].length },
+        3: { ...s.sessions[3], totalQuestions: q[3].length },
+      },
+    };
+    const syncedKeys = {
+      1: extractKeysFromQuestions(q[1]),
+      2: extractKeysFromQuestions(q[2]),
+      3: extractKeysFromQuestions(q[3]),
+    };
+    return { settings: syncedSettings, answerKeys: syncedKeys, questions: q };
+  }, []);
+
+  const [settings, setSettings] = useState<FormSettings>(initialData.settings);
+  const [answerKeys, setAnswerKeys] = useState(initialData.answerKeys);
+  const [questionsBySession, setQuestionsBySession] = useState<SessionQuestionsMap>(initialData.questions);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
 
   // Test flow states: 0 = Identitas, 1 = Sesi 1, 2 = Sesi 2, 3 = Sesi 3, 4 = Selesai / Skor
@@ -48,24 +73,68 @@ export const App: React.FC = () => {
   // Final submission result
   const [completedSubmission, setCompletedSubmission] = useState<TestSubmission | null>(null);
 
-  // Build question lists
-  const baseQuestionsS1 = useMemo(
-    () => buildQuestions(1, answerKeys[1], settings.sessions[1].optionsTemplate),
-    [answerKeys, settings.sessions]
-  );
-  const baseQuestionsS2 = useMemo(
-    () => buildQuestions(2, answerKeys[2], settings.sessions[2].optionsTemplate),
-    [answerKeys, settings.sessions]
-  );
-  const baseQuestionsS3 = useMemo(
-    () => buildQuestions(3, answerKeys[3], settings.sessions[3].optionsTemplate),
-    [answerKeys, settings.sessions]
-  );
+  // Build question lists from custom bank
+  const baseQuestionsS1 = questionsBySession[1];
+  const baseQuestionsS2 = questionsBySession[2];
+  const baseQuestionsS3 = questionsBySession[3];
 
   // Display questions with shuffling if enabled
   const [displayQuestionsS1, setDisplayQuestionsS1] = useState<QuestionItem[]>(baseQuestionsS1);
   const [displayQuestionsS2, setDisplayQuestionsS2] = useState<QuestionItem[]>(baseQuestionsS2);
   const [displayQuestionsS3, setDisplayQuestionsS3] = useState<QuestionItem[]>(baseQuestionsS3);
+
+  // Sync admin edits to active question bank, answer keys & session counts
+  const handleUpdateSessionQuestions = (session: SessionId, updated: QuestionItem[]) => {
+    saveQuestions(session, updated);
+    setQuestionsBySession((prev) => ({
+      ...prev,
+      [session]: updated,
+    }));
+
+    setAnswerKeys((prev) => ({
+      ...prev,
+      [session]: extractKeysFromQuestions(updated),
+    }));
+
+    setSettings((prev) => {
+      const nextSettings: FormSettings = {
+        ...prev,
+        sessions: {
+          ...prev.sessions,
+          [session]: {
+            ...prev.sessions[session],
+            totalQuestions: updated.length,
+          },
+        },
+      };
+      saveSettings(nextSettings);
+      return nextSettings;
+    });
+
+    if (session === 1 && !settings.sessions[1].shuffleQuestions) setDisplayQuestionsS1(updated);
+    if (session === 2 && !settings.sessions[2].shuffleQuestions) setDisplayQuestionsS2(updated);
+    if (session === 3 && !settings.sessions[3].shuffleQuestions) setDisplayQuestionsS3(updated);
+  };
+
+  const handleUpdateSessionConfig = (
+    session: SessionId,
+    partial: Partial<FormSettings['sessions'][SessionId]>
+  ) => {
+    setSettings((prev) => {
+      const nextSettings: FormSettings = {
+        ...prev,
+        sessions: {
+          ...prev.sessions,
+          [session]: {
+            ...prev.sessions[session],
+            ...partial,
+          },
+        },
+      };
+      saveSettings(nextSettings);
+      return nextSettings;
+    });
+  };
 
   // Helper shuffle function (Fisher-Yates)
   const shuffleArray = <T,>(arr: T[]): T[] => {
@@ -164,76 +233,40 @@ export const App: React.FC = () => {
     }
   };
 
-  // Finish and calculate score
+  // Finish and calculate score dynamically from current question bank
   const finishTest = async () => {
     if (timerRef.current) clearInterval(timerRef.current);
 
-    // Calculate Sesi 1
-    let correct1 = 0;
-    for (let i = 1; i <= 20; i++) {
-      const ans = answersSession1[i];
-      const key = answerKeys[1][i];
-      if (key && ans) {
-        if (key.includes('/') ? key.split('/').includes(ans) : ans === key) {
-          correct1++;
+    const calcSession = (
+      session: SessionId,
+      list: QuestionItem[],
+      answers: Record<number, string>
+    ): SessionResult => {
+      let correctCount = 0;
+      for (const q of list) {
+        if (isAnswerCorrect(answers[q.id], q.key)) {
+          correctCount++;
         }
       }
-    }
-
-    // Calculate Sesi 2
-    let correct2 = 0;
-    for (let i = 1; i <= 45; i++) {
-      const ans = answersSession2[i];
-      const key = answerKeys[2][i];
-      if (key && ans && ans === key) {
-        correct2++;
-      }
-    }
-
-    const totalQ1 = settings.sessions[1].totalQuestions || 20;
-    const totalQ2 = settings.sessions[2].totalQuestions || 45;
-    const totalQ3 = settings.sessions[3].totalQuestions || 157;
-
-    // Calculate Sesi 3
-    let correct3 = 0;
-    for (let i = 1; i <= totalQ3; i++) {
-      const ans = answersSession3[i];
-      const key = answerKeys[3][i];
-      if (key && ans && ans === key) {
-        correct3++;
-      }
-    }
-
-    const totalCorrect = correct1 + correct2 + correct3;
-    const totalQuestions = totalQ1 + totalQ2 + totalQ3;
-    const totalPercent = (totalCorrect / totalQuestions) * 100;
-
-    const res1: SessionResult = {
-      session: 1,
-      totalQuestions: totalQ1,
-      answeredCount: Object.keys(answersSession1).length,
-      correctCount: correct1,
-      scorePercentage: (correct1 / totalQ1) * 100,
-      answers: answersSession1,
+      const totalQ = list.length;
+      const pct = totalQ > 0 ? (correctCount / totalQ) * 100 : 0;
+      return {
+        session,
+        totalQuestions: totalQ,
+        answeredCount: Object.keys(answers).length,
+        correctCount,
+        scorePercentage: pct,
+        answers,
+      };
     };
 
-    const res2: SessionResult = {
-      session: 2,
-      totalQuestions: totalQ2,
-      answeredCount: Object.keys(answersSession2).length,
-      correctCount: correct2,
-      scorePercentage: (correct2 / totalQ2) * 100,
-      answers: answersSession2,
-    };
+    const res1 = calcSession(1, baseQuestionsS1, answersSession1);
+    const res2 = calcSession(2, baseQuestionsS2, answersSession2);
+    const res3 = calcSession(3, baseQuestionsS3, answersSession3);
 
-    const res3: SessionResult = {
-      session: 3,
-      totalQuestions: totalQ3,
-      answeredCount: Object.keys(answersSession3).length,
-      correctCount: correct3,
-      scorePercentage: (correct3 / totalQ3) * 100,
-      answers: answersSession3,
-    };
+    const totalCorrect = res1.correctCount + res2.correctCount + res3.correctCount;
+    const totalQuestions = res1.totalQuestions + res2.totalQuestions + res3.totalQuestions;
+    const totalPercent = totalQuestions > 0 ? (totalCorrect / totalQuestions) * 100 : 0;
 
     const submission: TestSubmission = {
       id: 'SUB-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
@@ -359,7 +392,7 @@ export const App: React.FC = () => {
                 {settings.sessions[currentSessionId].description}
               </p>
 
-              {currentStep === 3 && (
+              {currentStep === 3 && settings.sessions[3].showReferencePdf !== false && (
                 <div
                   style={{
                     display: 'flex',
@@ -379,7 +412,7 @@ export const App: React.FC = () => {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}>
                     <FileText size={20} style={{ flexShrink: 0, color: '#16a34a' }} />
                     <span>
-                      <strong>Lembar Jawaban Sesi 3 (157 Butir)</strong>: Bacalah nomor soal pada <strong>Dokumen Soal Sesi 3</strong>, lalu pilih respon Anda di bawah ini (SS, S, TS, STS).
+                      <strong>Lembar Jawaban Sesi 3 ({currentTotalQuestions} Butir)</strong>: Bacalah nomor soal pada <strong>Dokumen Soal Sesi 3</strong>, lalu pilih respon Anda di bawah ini.
                     </span>
                   </div>
                   <a
@@ -420,6 +453,7 @@ export const App: React.FC = () => {
                 selectedAnswer={currentAnswers[q.id]}
                 isShuffled={settings.sessions[currentSessionId].shuffleQuestions}
                 themeColor={settings.themeColor}
+                sessionOptionLabels={settings.sessions[currentSessionId].optionLabelsTemplate}
                 onSelectAnswer={(qId, ans) => handleSelectAnswer(currentSessionId, qId, ans)}
               />
             ))}
@@ -519,6 +553,9 @@ export const App: React.FC = () => {
         onUpdateSettings={setSettings}
         answerKeys={answerKeys}
         onUpdateAnswerKeys={setAnswerKeys}
+        questionsBySession={questionsBySession}
+        onSaveSessionQuestions={handleUpdateSessionQuestions}
+        onUpdateSessionConfig={handleUpdateSessionConfig}
       />
 
       {/* Footer */}

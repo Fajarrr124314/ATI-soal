@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import type { FormSettings, TestSubmission } from '../types';
+import type { FormSettings, QuestionItem, SessionId, SessionQuestionsMap, TestSubmission } from '../types';
 import {
   saveSettings,
   saveAnswerKeys,
@@ -11,7 +11,9 @@ import {
   getClearTimestamp,
   exportSubmissionsToExcel,
 } from '../services/storage';
+import { isAnswerCorrect } from '../data/defaultConfig';
 import { fetchSubmissionsFromSupabase } from '../services/supabase';
+import { QuestionManagerTab } from './QuestionManagerTab';
 import {
   X,
   Lock,
@@ -26,6 +28,7 @@ import {
   Eye,
   Move,
   Sparkles,
+  FileEdit,
 } from 'lucide-react';
 
 interface AdminModalProps {
@@ -43,6 +46,12 @@ interface AdminModalProps {
     2: Record<number, string>;
     3: Record<number, string>;
   }) => void;
+  questionsBySession: SessionQuestionsMap;
+  onSaveSessionQuestions: (session: SessionId, updatedQuestions: QuestionItem[]) => void;
+  onUpdateSessionConfig: (
+    session: SessionId,
+    partial: Partial<FormSettings['sessions'][SessionId]>
+  ) => void;
 }
 
 export const AdminModal: React.FC<AdminModalProps> = ({
@@ -52,11 +61,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   onUpdateSettings,
   answerKeys,
   onUpdateAnswerKeys,
+  questionsBySession,
+  onSaveSessionQuestions,
+  onUpdateSessionConfig,
 }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
   const [passwordError, setPasswordError] = useState('');
-  const [activeTab, setActiveTab] = useState<'settings' | 'keys' | 'participants'>('settings');
+  const [activeTab, setActiveTab] = useState<'settings' | 'questions' | 'keys' | 'participants'>('settings');
 
   // Form settings state
   const [formSettings, setFormSettings] = useState<FormSettings>(settings);
@@ -89,6 +101,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     setCurrentKeys(updated);
     saveAnswerKeys(activeKeySession, currentSessionKeys);
     onUpdateAnswerKeys(updated);
+
+    // Sync swapped keys back to the question bank while keeping question prompts intact
+    const syncedQuestions = questionsBySession[activeKeySession].map((q) => ({
+      ...q,
+      key: currentSessionKeys[q.id] ?? q.key,
+    }));
+    onSaveSessionQuestions(activeKeySession, syncedQuestions);
   };
 
   const handleDragStart = (id: number) => {
@@ -169,16 +188,23 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   };
 
   const handleKeyChange = (session: 1 | 2 | 3, qId: number, val: string) => {
+    const normalizedVal = val.toUpperCase();
     const updated = {
       ...currentKeys,
       [session]: {
         ...currentKeys[session],
-        [qId]: val.toUpperCase(),
+        [qId]: normalizedVal,
       },
     };
     setCurrentKeys(updated);
     saveAnswerKeys(session, updated[session]);
     onUpdateAnswerKeys(updated);
+
+    // Sync key edit back to the question bank
+    const syncedQuestions = questionsBySession[session].map((q) =>
+      q.id === qId ? { ...q, key: normalizedVal } : q
+    );
+    onSaveSessionQuestions(session, syncedQuestions);
   };
 
   const handleResetKeys = () => {
@@ -186,6 +212,15 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       const def = resetAnswerKeys();
       setCurrentKeys(def);
       onUpdateAnswerKeys(def);
+
+      ([1, 2, 3] as const).forEach((s) => {
+        const synced = questionsBySession[s].map((q) => ({
+          ...q,
+          key: def[s][q.id] ?? q.key,
+        }));
+        onSaveSessionQuestions(s, synced);
+      });
+
       alert('Kunci jawaban berhasil direset ke standar PT ATI.');
     }
   };
@@ -229,7 +264,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
         className="gform-card"
         style={{
           width: '100%',
-          maxWidth: 880,
+          maxWidth: 980,
           maxHeight: '90vh',
           display: 'flex',
           flexDirection: 'column',
@@ -380,6 +415,30 @@ export const AdminModal: React.FC<AdminModalProps> = ({
 
               <button
                 type="button"
+                onClick={() => setActiveTab('questions')}
+                style={{
+                  padding: '8px 18px',
+                  borderRadius: 24,
+                  border: activeTab === 'questions' ? 'none' : '1px solid #dadce0',
+                  backgroundColor: activeTab === 'questions' ? 'var(--primary-color)' : '#ffffff',
+                  color: activeTab === 'questions' ? '#ffffff' : '#3c4043',
+                  fontWeight: 600,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  whiteSpace: 'nowrap',
+                  boxShadow: activeTab === 'questions' ? '0 1px 4px rgba(103,58,183,0.35)' : 'none',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <FileEdit size={15} />
+                <span>Soal &amp; Jawaban</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab('keys')}
                 style={{
                   padding: '8px 18px',
@@ -478,7 +537,9 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     </h4>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14 }}>
                       <div>
-                        <label style={{ fontSize: 13, fontWeight: 600 }}>Sesi 1 (20 Soal)</label>
+                        <label style={{ fontSize: 13, fontWeight: 600 }}>
+                          Sesi 1 ({formSettings.sessions[1].totalQuestions} Soal)
+                        </label>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
                           <input
                             type="number"
@@ -501,7 +562,9 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                       </div>
 
                       <div>
-                        <label style={{ fontSize: 13, fontWeight: 600 }}>Sesi 2 (45 Soal)</label>
+                        <label style={{ fontSize: 13, fontWeight: 600 }}>
+                          Sesi 2 ({formSettings.sessions[2].totalQuestions} Soal)
+                        </label>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
                           <input
                             type="number"
@@ -735,6 +798,16 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                 </div>
               )}
 
+              {/* TAB: SOAL & JAWABAN CUSTOM */}
+              {activeTab === 'questions' && (
+                <QuestionManagerTab
+                  settings={settings}
+                  questionsBySession={questionsBySession}
+                  onSaveSessionQuestions={onSaveSessionQuestions}
+                  onUpdateSessionConfig={onUpdateSessionConfig}
+                />
+              )}
+
               {/* TAB 2: KUNCI JAWABAN */}
               {activeTab === 'keys' && (
                 <div>
@@ -955,15 +1028,25 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                     }}
                   >
                     {(() => {
-                      const total = formSettings.sessions[activeKeySession]?.totalQuestions || 20;
+                      const sessionList = questionsBySession[activeKeySession] || [];
                       const sessionKeys = currentKeys[activeKeySession];
                       const items = [];
 
-                      for (let i = 1; i <= total; i++) {
-                        const currentVal = sessionKeys[i] || '';
+                      for (let i = 1; i <= sessionList.length; i++) {
+                        const qItem = sessionList[i - 1];
+                        const qOptions =
+                          qItem?.options?.length > 0
+                            ? qItem.options
+                            : formSettings.sessions[activeKeySession].optionsTemplate;
+                        const currentVal = sessionKeys[i] ?? qItem?.key ?? '';
                         const isSelectedSwap = selectedSwapKeyId === i;
                         const isDragged = draggedKeyId === i;
                         const isDragOver = dragOverKeyId === i;
+                        const canUseSelect =
+                          activeKeySession !== 1 &&
+                          qOptions.length > 0 &&
+                          !currentVal.includes('/') &&
+                          (qOptions.includes(currentVal) || !currentVal);
 
                         items.push(
                           <div
@@ -987,7 +1070,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                               transition: 'all 0.15s ease',
                               boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
                             }}
-                            title={isReordering ? `Klik atau geser soal #${i} untuk menukar kunci` : undefined}
+                            title={isReordering ? `Klik atau geser soal #${i} untuk menukar kunci` : qItem?.prompt || undefined}
                           >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                               {isReordering && <Move size={12} color="var(--primary-color)" style={{ opacity: 0.8 }} />}
@@ -995,17 +1078,17 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                             </div>
 
                             <div style={{ pointerEvents: isReordering ? 'none' : 'auto' }}>
-                              {activeKeySession === 1 ? (
+                              {!canUseSelect ? (
                                 <input
                                   type="text"
-                                  maxLength={3}
+                                  maxLength={10}
                                   value={currentVal}
-                                  onChange={(e) => handleKeyChange(1, i, e.target.value)}
+                                  onChange={(e) => handleKeyChange(activeKeySession, i, e.target.value)}
                                   style={{
-                                    width: 44,
+                                    width: 48,
                                     textAlign: 'center',
                                     padding: '4px 2px',
-                                    fontSize: 13,
+                                    fontSize: 12,
                                     fontWeight: 700,
                                     borderRadius: 6,
                                     border: '1px solid #cbd5e1',
@@ -1013,30 +1096,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                     color: '#1e293b',
                                   }}
                                 />
-                              ) : activeKeySession === 2 ? (
-                                <select
-                                  value={currentVal}
-                                  onChange={(e) => handleKeyChange(2, i, e.target.value)}
-                                  style={{
-                                    padding: '4px 8px',
-                                    fontSize: 12,
-                                    fontWeight: 800,
-                                    borderRadius: 6,
-                                    border: '1px solid #cbd5e1',
-                                    backgroundColor: currentVal === 'B' ? '#e0f2fe' : currentVal === 'S' ? '#dcfce7' : '#ffffff',
-                                    color: currentVal === 'B' ? '#0284c7' : currentVal === 'S' ? '#15803d' : '#1e293b',
-                                    cursor: 'pointer',
-                                    textAlign: 'center',
-                                    minWidth: 48,
-                                  }}
-                                >
-                                  <option value="B">B</option>
-                                  <option value="S">S</option>
-                                </select>
                               ) : (
                                 <select
                                   value={currentVal}
-                                  onChange={(e) => handleKeyChange(3, i, e.target.value)}
+                                  onChange={(e) => handleKeyChange(activeKeySession, i, e.target.value)}
                                   style={{
                                     padding: '4px 6px',
                                     fontSize: 12,
@@ -1044,20 +1107,24 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                     borderRadius: 6,
                                     border: '1px solid #cbd5e1',
                                     backgroundColor:
-                                      currentVal === 'SS'
+                                      currentVal === 'B' || currentVal === 'SS'
                                         ? '#e0f2fe'
                                         : currentVal === 'S'
-                                        ? '#ccfbf1'
+                                        ? activeKeySession === 2
+                                          ? '#dcfce7'
+                                          : '#ccfbf1'
                                         : currentVal === 'TS'
                                         ? '#fef3c7'
                                         : currentVal === 'STS'
                                         ? '#fee2e2'
-                                        : '#ffffff',
+                                        : '#f8fafc',
                                     color:
-                                      currentVal === 'SS'
+                                      currentVal === 'B' || currentVal === 'SS'
                                         ? '#0369a1'
                                         : currentVal === 'S'
-                                        ? '#0f766e'
+                                        ? activeKeySession === 2
+                                          ? '#15803d'
+                                          : '#0f766e'
                                         : currentVal === 'TS'
                                         ? '#b45309'
                                         : currentVal === 'STS'
@@ -1065,13 +1132,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                         : '#1e293b',
                                     cursor: 'pointer',
                                     textAlign: 'center',
-                                    minWidth: 54,
+                                    minWidth: activeKeySession === 2 ? 48 : 54,
                                   }}
                                 >
-                                  <option value="SS">SS</option>
-                                  <option value="S">S</option>
-                                  <option value="TS">TS</option>
-                                  <option value="STS">STS</option>
+                                  {qOptions.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
                                 </select>
                               )}
                             </div>
@@ -1357,7 +1425,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                                     color: inspectSession === s ? '#ffffff' : '#3c4043',
                                                   }}
                                                 >
-                                                  Sesi {s} ({s === 1 ? '20' : s === 2 ? '45' : '157'} Soal) {inspectSession === s ? '▲' : '▼'}
+                                                  Sesi {s} ({s === 1 ? sub.session1.totalQuestions : s === 2 ? sub.session2.totalQuestions : sub.session3.totalQuestions} Soal) {inspectSession === s ? '▲' : '▼'}
                                                 </button>
                                               ))}
                                             </div>
@@ -1390,7 +1458,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                                                   for (let q = 1; q <= totalQ; q++) {
                                                     const ans = userAnswers?.[q];
                                                     const key = sessionKeys[q];
-                                                    const isCorrect = key && ans && (key.includes('/') ? key.split('/').includes(ans) : ans === key);
+                                                    const isCorrect = isAnswerCorrect(ans, key);
                                                     const isUnanswered = !ans;
 
                                                     items.push(

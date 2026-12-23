@@ -67,9 +67,11 @@ export const IdentityForm: React.FC<IdentityFormProps> = ({ settings, onStart })
             }}
           >
             <div style={{ fontWeight: 700, color: settings.themeColor, fontSize: 14 }}>Sesi 1</div>
-            <div style={{ fontSize: 13, color: '#333', marginTop: 4 }}>Pilihan Ganda (A - E)</div>
+            <div style={{ fontSize: 13, color: '#333', marginTop: 4 }}>
+              {settings.sessions[1].title.replace(/^Sesi\s*1\s*[:-]\s*/i, '')}
+            </div>
             <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>
-              <strong>20 Soal</strong> • {settings.sessions[1].durationMinutes} Menit
+              <strong>{settings.sessions[1].totalQuestions} Soal</strong> • {settings.sessions[1].durationMinutes} Menit
             </div>
           </div>
 
@@ -82,9 +84,11 @@ export const IdentityForm: React.FC<IdentityFormProps> = ({ settings, onStart })
             }}
           >
             <div style={{ fontWeight: 700, color: settings.themeColor, fontSize: 14 }}>Sesi 2</div>
-            <div style={{ fontSize: 13, color: '#333', marginTop: 4 }}>Beda / Sama (B / S)</div>
+            <div style={{ fontSize: 13, color: '#333', marginTop: 4 }}>
+              {settings.sessions[2].title.replace(/^Sesi\s*2\s*[:-]\s*/i, '')}
+            </div>
             <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>
-              <strong>45 Soal</strong> • {settings.sessions[2].durationMinutes} Menit
+              <strong>{settings.sessions[2].totalQuestions} Soal</strong> • {settings.sessions[2].durationMinutes} Menit
             </div>
           </div>
 
@@ -97,9 +101,11 @@ export const IdentityForm: React.FC<IdentityFormProps> = ({ settings, onStart })
             }}
           >
             <div style={{ fontWeight: 700, color: settings.themeColor, fontSize: 14 }}>
-              Sesi 3 🎲 (Fokus Acak)
+              Sesi 3{settings.sessions[3].shuffleQuestions ? ' 🎲 (Acak)' : ''}
             </div>
-            <div style={{ fontSize: 13, color: '#333', marginTop: 4 }}>Skala Respon (SS / S / TS / STS)</div>
+            <div style={{ fontSize: 13, color: '#333', marginTop: 4 }}>
+              {settings.sessions[3].title.replace(/^Sesi\s*3\s*[:-]\s*/i, '')}
+            </div>
             <div style={{ fontSize: 12, color: '#666', marginTop: 4 }}>
               <strong>{settings.sessions[3].totalQuestions} Soal</strong> • {settings.sessions[3].durationMinutes} Menit
             </div>

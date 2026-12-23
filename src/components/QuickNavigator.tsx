@@ -78,7 +78,7 @@ export const QuickNavigator: React.FC<QuickNavigatorProps> = ({
               Navigasi Cepat Soal
             </h3>
             <p style={{ fontSize: 12, color: '#5f6368', marginTop: 2 }}>
-              {answeredCount} dari {total} soal telah terisi ({Math.round((answeredCount / total) * 100)}%)
+              {answeredCount} dari {total} soal telah terisi ({total > 0 ? Math.round((answeredCount / total) * 100) : 0}%)
             </p>
           </div>
           <button
